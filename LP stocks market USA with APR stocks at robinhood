@@ -1,0 +1,96 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+interface IERC20 {
+    function transfer(address to, uint256 amount) external returns (bool);
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+}
+
+contract StockLiquidityPool {
+
+    IERC20 public stockToken;
+    IERC20 public rewardToken;
+
+    uint256 public APR = 500; // 5% simulated APR
+    uint256 public totalLiquidity;
+
+    uint256 constant YEAR = 365 days;
+    uint256 constant PRECISION = 10000;
+
+    mapping(address => uint256) public deposits;
+    mapping(address => uint256) public lastUpdate;
+    mapping(address => uint256) public pendingRewards;
+
+    constructor(address _stock, address _reward) {
+        stockToken = IERC20(_stock);
+        rewardToken = IERC20(_reward);
+    }
+
+    function updateRewards(address user) internal {
+        if (deposits[user] > 0) {
+            uint256 elapsed = block.timestamp - lastUpdate[user];
+
+            uint256 reward =
+                deposits[user] * APR * elapsed /
+                (PRECISION * YEAR);
+
+            pendingRewards[user] += reward;
+        }
+
+        lastUpdate[user] = block.timestamp;
+    }
+
+    function deposit(uint256 amount) external {
+        updateRewards(msg.sender);
+
+        require(
+            stockToken.transferFrom(msg.sender, address(this), amount),
+            "Transfer failed"
+        );
+
+        deposits[msg.sender] += amount;
+        totalLiquidity += amount;
+    }
+
+    function withdraw(uint256 amount) external {
+        updateRewards(msg.sender);
+
+        require(deposits[msg.sender] >= amount, "Insufficient LP");
+
+        deposits[msg.sender] -= amount;
+        totalLiquidity -= amount;
+
+        require(
+            stockToken.transfer(msg.sender, amount),
+            "Withdraw failed"
+        );
+    }
+
+    function claimRewards() external {
+        updateRewards(msg.sender);
+
+        uint256 reward = pendingRewards[msg.sender];
+
+        require(reward > 0, "No rewards");
+
+        pendingRewards[msg.sender] = 0;
+
+        require(
+            rewardToken.transfer(msg.sender, reward),
+            "Reward failed"
+        );
+    }
+
+    function setAPR(uint256 newAPR) external {
+        require(msg.sender == address(this), "Unauthorized");
+        APR = newAPR;
+    }
+
+    function getPoolInfo() external view returns (
+        uint256 liquidity,
+        uint256 currentAPR
+    ) {
+        return (totalLiquidity, APR);
+    }
+}
